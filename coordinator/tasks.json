@@ -1,0 +1,1 @@
+[{"contract":"src/Vault.sol","demo_dir":"demo","description":"Audit demo/Vault.sol (deliberately vulnerable vault) and return candidate findings with Foundry PoCs.","task_id":"demo-vault-001"}]

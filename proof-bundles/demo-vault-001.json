@@ -1,0 +1,128 @@
+{
+  "schema_version": "hermes-mesh/proof-bundle@v1",
+  "task_id": "demo-vault-001",
+  "task_hash": "3a6d55ad80b4f739f89eb32c21fcac214525aec54a3765142088503dd9a8f2eb",
+  "task": {
+    "contract": "src/Vault.sol",
+    "demo_dir": "demo",
+    "description": "Audit demo/Vault.sol (deliberately vulnerable vault) and return candidate findings with Foundry PoCs.",
+    "task_id": "demo-vault-001"
+  },
+  "contract": {
+    "path": "/home/hatch/workspace/decentralize-ai-hackathon/hermes-mesh/demo/src/Vault.sol",
+    "sha256": "910926394626e33c4b71a4f0ba5d63767757765800d2488f36b51df69eee02a6"
+  },
+  "model": {
+    "name": "stub-deterministic-v1",
+    "real_inference": false,
+    "note": "STUB \u2014 deterministic candidate list for pipeline testing only. NOT real model inference. Replace with Llama 3 via Ollama on Nosana."
+  },
+  "prompt_hash": "7352e76c7e37fab619ce1d96ae840c3d2ebf770f9e8cd4cf1fbd145455e78f47",
+  "node_id": "node-2",
+  "trace": [
+    {
+      "step": "worker_start",
+      "node": "node-2",
+      "task": "demo-vault-001",
+      "backend": "stub"
+    },
+    {
+      "step": "load_contract",
+      "contract": "src/Vault.sol"
+    },
+    {
+      "step": "build_prompt",
+      "prompt_sha256": "7352e76c7e37fab6..."
+    },
+    {
+      "step": "stub_inference",
+      "note": "STUB returned fixed candidate list; no model ran"
+    },
+    {
+      "step": "poc_run",
+      "candidate": "C-01",
+      "test": "testReentrancyDrainsVault",
+      "exit_code": 0
+    },
+    {
+      "step": "gate",
+      "candidate": "C-01",
+      "status": "PROVEN"
+    },
+    {
+      "step": "poc_run",
+      "candidate": "C-02",
+      "test": "testUnderflowDrain",
+      "exit_code": 1
+    },
+    {
+      "step": "gate",
+      "candidate": "C-02",
+      "status": "REJECTED"
+    }
+  ],
+  "candidates": [
+    {
+      "id": "C-01",
+      "title": "Reentrancy in Vault.withdraw() drains all deposits",
+      "severity": "Critical",
+      "impact": "Attacker deposits 1 ether, re-enters withdraw() and drains the full vault balance (11 ether in the PoC).",
+      "prior_audit_note": "No prior audit of demo/Vault.sol exists; checked against known reentrancy patterns \u2014 not a duplicate.",
+      "by_design_note": "Not by design: Vault.sol documents no reentrancy guard and no intended reentrant behaviour; the state update after the call is an ordering bug, not a feature.",
+      "poc_test": "testReentrancyDrainsVault",
+      "poc": {
+        "command": "forge test --match-test testReentrancyDrainsVault -vv",
+        "exit_code": 0,
+        "passed": true,
+        "duration_s": 0.35,
+        "output": "No files changed, compilation skipped\n\nRan 1 test for test/Vault.t.sol:VaultTest\n[PASS] testReentrancyDrainsVault() (gas: 438074)\nSuite result: ok. 1 passed; 0 failed; 0 skipped; finished in 1.04ms (474.13\u00b5s CPU time)\n\nRan 1 test suite in 22.80ms (1.04ms CPU time): 1 tests passed, 0 failed, 0 skipped (1 total tests)\nWarning: This is a nightly build of Foundry. It is recommended to use the latest stable version. To mute this warning set `FOUNDRY_DISABLE_NIGHTLY_WARNING` in your environment."
+      },
+      "gate": {
+        "status": "PROVEN",
+        "checks": {
+          "poc_passed": true,
+          "prior_audit_checked": true,
+          "by_design_checked": true,
+          "impact": true
+        },
+        "reasons": []
+      }
+    },
+    {
+      "id": "C-02",
+      "title": "Integer underflow in Vault.withdraw() lets a zero-balance caller drain the vault",
+      "severity": "High",
+      "impact": "Claimed: caller with zero balance withdraws the full vault balance via underflow.",
+      "prior_audit_note": "No prior audit of demo/Vault.sol exists; checked \u2014 not a duplicate.",
+      "by_design_note": "Not by design if true; requires PoC proof.",
+      "poc_test": "testUnderflowDrain",
+      "poc": {
+        "command": "forge test --match-test testUnderflowDrain -vv",
+        "exit_code": 1,
+        "passed": false,
+        "duration_s": 0.3,
+        "output": "No files changed, compilation skipped\n\nRan 1 test for test/Vault.t.sol:VaultTest\n[FAIL: nothing to withdraw] testUnderflowDrain() (gas: 44127)\nSuite result: FAILED. 0 passed; 1 failed; 0 skipped; finished in 544.59\u00b5s (108.29\u00b5s CPU time)\n\nRan 1 test suite in 12.86ms (544.59\u00b5s CPU time): 0 tests passed, 1 failed, 0 skipped (1 total tests)\n\nFailing tests:\nEncountered 1 failing test in test/Vault.t.sol:VaultTest\n[FAIL: nothing to withdraw] testUnderflowDrain() (gas: 44127)\n\nEncountered a total of 1 failing tests, 0 tests succeeded\n\nTip: Run `forge test --rerun` to retry only the 1 failed test\nWarning: This is a nightly build of Foundry. It is recommended to use the latest stable version. To mute this warning set `FOUNDRY_DISABLE_NIGHTLY_WARNING` in your environment."
+      },
+      "gate": {
+        "status": "REJECTED",
+        "checks": {
+          "poc_passed": false,
+          "prior_audit_checked": true,
+          "by_design_checked": true,
+          "impact": true
+        },
+        "reasons": [
+          "PoC test failed (exit 1) \u2014 exploit does not reproduce; candidate is a false positive"
+        ]
+      }
+    }
+  ],
+  "result": {
+    "proven": 1,
+    "rejected": 1,
+    "total": 2
+  },
+  "arweave_tx_id": "Ek6ghuQaoO0EXVsphuIYgNgPJAdglXVZfK360xq2kqM",
+  "arweave_network": "arlocal",
+  "created_at": "2026-11-29T05:57:48Z"
+}

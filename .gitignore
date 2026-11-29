@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+demo/out/
+demo/cache/
+results/
+tasks/
+node_modules/

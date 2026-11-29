@@ -5,9 +5,29 @@ permanent storage (Arweave), and can be re-checked by anyone — no single API
 provider can kill the swarm.
 
 Built for the **Decentralize AI Hackathon by HackerNoon** (Round 2, Nov 2026 –
-Feb 2027). Blog post: Hermes Mesh on HackerNoon (draft submitted for
-publication). Project idea draft:
-[`../DRAFT-IDEA.md`](../DRAFT-IDEA.md).
+Feb 2027). HackerNoon story
+[submitted for editorial review](https://app.hackernoon.com/articles/6b0b8ac7b00c1829be5e45e3)
+(2026-11-29; review averages ~3 business days — publication is the official
+entry). Idea draft: [`../DRAFT-IDEA.md`](../DRAFT-IDEA.md).
+
+## Status (v1, 2026-11-29)
+
+**Proven working locally, end-to-end, $0 spent:**
+- Coordinator + 2 simulated Nosana nodes audit the demo contract.
+- First worker attempt is SIGKILLed; the coordinator re-queues the task to
+  the second node and it completes — node-death recovery works.
+- Quality gate: 1 finding PROVEN (reentrancy, Foundry PoC passes),
+  1 candidate REJECTED (claimed underflow, PoC fails — false positive).
+- Proof bundle written per task and **verified** by re-running its PoCs
+  from the bundle alone (`proof/verify.py` → `VERIFIED`).
+- **Local Arweave publish proven:** the bundle was published to a local
+  ArLocal testnet (real signed v2 transaction, mined in block 1) and
+  fetched back — TX `Ek6ghuQaoO0EXVsphuIYgNgPJAdglXVZfK360xq2kqM`
+  (network `arlocal`, NOT mainnet). Data round-trips exactly, task hash
+  matches the local file.
+
+**Not yet proven (blockers, see below):** real Llama 3 inference on a
+Nosana GPU, Docker image build, Arweave mainnet upload.
 
 ## The problem
 
@@ -30,49 +50,11 @@ Hermes Mesh fixes the two failures together:
    proof bundle to Arweave, permanently. A finding without a runnable PoC +
    trace is not a finding.
 
-## Strategy
-
-Three layers, each independently replaceable:
-
-**a) Coordinator (lightweight, stays local)**
-Holds the queue of contracts/repos to audit, assigns tasks, collects
-results, enforces the quality gate: no submission without a runnable
-Foundry PoC + prior-audit duplicate check + docs "by design" check.
-It never runs inference itself, so it survives even if all GPU nodes die.
-
-**b) Worker nodes (on Nosana)**
-Each worker is a container: Hermes worker + open-model inference
-(Llama 3 via vLLM/Ollama) + Foundry toolchain. A worker pulls one task,
-audits, runs its own PoC test on a fork, and returns finding + PoC test
-output + full tool-call trace. Nodes are stateless: if one dies, the
-coordinator re-queues the task to another node.
-
-**c) Proof layer (on Arweave)**
-Every finished task publishes a manifest to Arweave: task hash, model +
-version, prompt hash, tool-call trace, PoC test log, result. The
-manifest's Arweave TX id goes into the human-readable report, so anyone
-can fetch it, re-run the PoC, and confirm or refute the finding
-permanently.
-
-## Stack
-
-- **Compute:** Nosana decentralized GPU marketplace — Simple deployment
-  strategy, 1 replica, timeout-capped, stopped when idle
-- **Storage / provenance:** Arweave — permanent manifests, PoC logs,
-  model/dataset provenance records
-- **Models:** Llama 3 (open, via vLLM/Ollama) — no closed API in the
-  critical path
-- **Verification:** Foundry (`forge test`) — every finding must ship a
-  runnable PoC; mocks-only is not submittable
-- **Orchestration:** Hermes coordinator (Python) — queue, assignment,
-  re-queue on node death, quality gate
-- **Packaging:** Docker containers per worker
-
 ## Architecture
 
 ```
 [Queue / Coordinator — local, lightweight]
-        | assign task, collect + gate result
+        | assign task, collect + gate result, re-queue on node death
         v
 [Nosana Node 1]  [Nosana Node 2]  [Nosana Node 3]
  Hermes worker + Llama 3 + Foundry (each stateless, 1 replica)
@@ -84,21 +66,134 @@ permanently.
 [Report: finding + TX id + replay instructions]
 ```
 
-## Done criteria (Round 2)
+Three layers, each independently replaceable:
 
-1. Coordinator + 2 Nosana workers running a real audit end-to-end.
-2. At least 3 proof bundles live on Arweave, each re-runnable from its TX id.
-3. Demo: audit of a known test contract, with one proven finding + one
-   correctly rejected false positive, both with PoC output.
-4. HackerNoon post documenting the architecture, the Nosana usage, and
-   the Arweave TX ids.
+**a) Coordinator** (`coordinator/coordinator.py`, Python stdlib only)
+Holds the queue, assigns tasks to workers, collects results, re-queues on
+worker death (non-zero exit, timeout, or kill). Never runs inference
+itself, so it survives even if all GPU nodes die.
 
-## Status
+**b) Worker nodes** (`worker/worker.py` + `worker/inference/`)
+Each worker is a container: Hermes worker + open-model inference
+(Llama 3 via Ollama) + Foundry toolchain. A worker pulls one task,
+audits, runs its own PoC test, and returns finding + PoC test output +
+full tool-call trace. Nodes are stateless: if one dies, the coordinator
+re-queues the task to another node.
+- `inference/ollama_backend.py` — the REAL backend: talks to an
+  Ollama-compatible API (`OLLAMA_HOST`, model `llama3:8b` by default).
+- `inference/stub_backend.py` — deterministic stub for local testing.
+  Clearly labelled `stub-deterministic-v1`, `real_inference=false`,
+  in code, logs, and proof bundles. Never presented as real inference.
 
-- 2026-11-29: idea draft written; HackerNoon blog draft created via
-  decentralizeai.tech Blog It (GPT-OSS 120B) and submitted for publication.
-- Nosana $70 compute credit claim filed.
-- Build starts after the Solana hackathon (1–5 Dec 2026, FlashMarkets).
+**c) Proof layer** (`proof/`)
+Every finished task gets a bundle (`hermes-mesh/proof-bundle@v1`):
+task hash, model + version, prompt hash, tool-call trace, PoC test log,
+and gate verdict per candidate. `proof/verify.py` re-runs every PoC from
+the bundle alone and checks the outcomes match. `proof/arweave_client.py`
+publishes a bundle to a configured Arweave gateway and records the TX id
+— it never fakes one: without a gateway the bundle stays local-only with
+`arweave_tx_id: null`.
+
+**Quality gate** (`coordinator/gate.py`): a candidate is PROVEN only when
+its Foundry PoC test exits 0 AND a prior-audit/duplicate note AND a docs
+"by design" note AND an impact statement are all present. Anything else
+is REJECTED with the failing checks listed as the reason. One status per
+candidate; proof attached to every proven claim.
+
+## Demo
+
+`demo/` is a deliberately vulnerable vault (`Vault.sol`):
+`withdraw()` makes the external call before updating balances.
+
+- **C-01 PROVEN — reentrancy drains the vault.** PoC
+  `testReentrancyDrainsVault`: victim deposits 10 ether, attacker deposits
+  1 ether, re-enters `withdraw()` and drains all 11 ether. Test passes.
+- **C-02 REJECTED — claimed integer underflow.** PoC
+  `testUnderflowDrain`: a zero-balance caller tries to drain the vault.
+  Test fails (`nothing to withdraw`) — Solidity 0.8 checked math + the
+  `require()` block the claimed underflow. False positive, correctly
+  rejected.
+
+## Run it locally
+
+Requirements: Python 3.10+ (stdlib only, no pip deps) and Foundry
+(`forge` on PATH). No Docker, no GPU, no model download needed — the
+local demo uses the stub backend.
+
+```bash
+# Full end-to-end demo: coordinator + 2 nodes, first worker killed on
+# purpose to prove re-queueing, then bundle verification.
+./run_local_demo.sh
+
+# Just the Foundry PoCs:
+cd demo && forge test -vv
+#   [PASS] testReentrancyDrainsVault
+#   [FAIL: nothing to withdraw] testUnderflowDrain   <- expected: C-02 is a false positive
+
+# Verify a proof bundle by re-running its PoCs:
+python3 proof/verify.py --bundle proof-bundles/demo-vault-001.json
+#   task_hash: OK
+#   C-01 [PROVEN] poc=testReentrancyDrainsVault exit=0 -> OK
+#   C-02 [REJECTED] poc=testUnderflowDrain exit=1 -> OK
+#   VERIFIED
+
+# Publish a bundle to a LOCAL Arweave testnet (ArLocal):
+#   npm install arlocal   (once; needs the `arweave` npm package too)
+#   node node_modules/arlocal/bin/index.js --port 1984   (another terminal)
+#   ARWEAVE_GATEWAY=http://localhost:1984 \
+#     ARWEAVE_NODE_PATH=~/workspace/tools/arlocal/node_modules ./run_local_demo.sh --publish
+#   (npx arlocal was very slow to download on the build VM — prefer a
+#   direct npm install. A working install is kept at
+#   ~/workspace/tools/arlocal. Demo local TX: Ek6ghuQaoO0EXVsphuIYgNgPJAdglXVZfK360xq2kqM)
+```
+
+Real-inference run (Nosana node, once credits arrive):
+
+```bash
+export OLLAMA_HOST=http://localhost:11434 HERMES_MESH_MODEL=llama3:8b
+python3 coordinator/coordinator.py --tasks coordinator/tasks.json \
+    --nodes nosana-1,nosana-2 --backend ollama
+```
+
+Docker (Nosana deployment): `worker/Dockerfile` — Foundry + Python 3 +
+worker code, `ENTRYPOINT python3 worker/worker.py`, Ollama sidecar
+expected on the node. Could NOT be built on the build VM (no Docker
+daemon: `dockerd` fails with `iptables ... Permission denied (you must be
+root)`). Build it on a host with a running daemon or let Nosana build it.
+
+## Proof bundles
+
+`proof-bundles/demo-vault-001.json` — produced by the local demo run
+(2026-11-29): 1 PROVEN / 1 REJECTED, verified with `proof/verify.py`,
+and published to local ArLocal testnet as TX
+`Ek6ghuQaoO0EXVsphuIYgNgPJAdglXVZfK360xq2kqM` (network `arlocal` —
+recorded in the local bundle file; the on-chain copy itself predates
+the TX id, the usual chicken-and-egg). Fetched back from the gateway
+and byte-identical in content (task hash matches).
+
+## Blockers
+
+1. **Nosana $70 credits — claim submitted, awaiting email.**
+   Claim filed 2026-11-29 ("SUBMISSION RECEIVED — our team will review
+   your submission and email next steps"). Until the credit-access email
+   arrives, no Nosana deployment and no real Llama 3 run is possible.
+   Next step when it lands: deploy 1 worker (Simple strategy, 1 replica,
+   timeout-capped, stop when idle), verify Llama 3 inference + Foundry
+   PoC inside the container, then re-run the demo with `--backend ollama`.
+2. **Arweave mainnet upload — needs funded AR.**
+   There is no official free Arweave mainnet faucet (the Bundlr testnet
+   faucet needs Twitter verification and lives on a separate testnet
+   network, not mainnet). Mainnet publishing stays blocked until the
+   project is funded. Free local path PROVEN: ArLocal (`npm install
+   arlocal`, `node node_modules/arlocal/bin/index.js --port 1984`) gives
+   a real local TX id labelled `arlocal`, not mainnet — the client
+   supports it via `ARWEAVE_GATEWAY` (needs the `arweave` npm package
+   resolvable, e.g. `ARWEAVE_NODE_PATH=<install>/node_modules`). Note:
+   ArLocal validates a full signed v2 transaction, so publishing goes
+   through `proof/publish_arlocal.cjs`, which creates a throwaway test
+   wallet and funds it via ArLocal's free `/mint` endpoint — no real
+   keys, no real AR. Demo TX (local only):
+   `Ek6ghuQaoO0EXVsphuIYgNgPJAdglXVZfK360xq2kqM`.
 
 ## License
 
